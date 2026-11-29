@@ -1,0 +1,53 @@
+
+
+
+import sqlite3
+import os
+import pandas as pd
+
+DB_NAME = "monitor_data.db"
+
+def init_db():
+    """ডেটাবেস এবং টেবিল তৈরি করে"""
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    # সিস্টেম স্ট্যাটাস টেবিল
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS system_stats (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            timestamp DATETIME DEFAULT CURRENT_TIMESTAMP,
+            cpu REAL,
+            ram REAL,
+            disk REAL
+        )
+    ''')
+    # ইউজার টেবিল (লগইন এর জন্য)
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS users (
+            username TEXT PRIMARY KEY,
+            password TEXT
+        )
+    ''')
+    conn.commit()
+    conn.close()
+
+def insert_stats(cpu, ram, disk):
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute("INSERT INTO system_stats (cpu, ram, disk) VALUES (?, ?, ?)", (cpu, ram, disk))
+    conn.commit()
+    conn.close()
+
+def get_all_stats():
+    conn = sqlite3.connect(DB_NAME)
+    df = pd.read_sql_query("SELECT * FROM system_stats ORDER BY timestamp ASC", conn)
+    conn.close()
+    return df
+
+def generate_report():
+    if not os.path.exists("reports"):
+        os.makedirs("reports")
+    df = get_all_stats()
+    filename = f"reports/system_report.csv"
+    df.to_csv(filename, index=False)
+    return filename

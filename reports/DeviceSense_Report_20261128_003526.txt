@@ -1,0 +1,69 @@
+====================================================================================================
+AI Based Device Monitoring & Report Generation
+DEVICE MONITORING AND PERFORMANCE REPORT
+====================================================================================================
+Generated At: 28-11-2026 12:35:26 AM | Report Period: Last 24 hours | Total Records: 2215
+
+====================================================================================================
+SYSTEM PERFORMANCE SUMMARY
+====================================================================================================
+CPU Usage: Avg 64.15%, Min 53.50%, Max 92.90% | RAM Usage: Avg 89.82%, Min 82.80%, Max 97.60% | Disk Usage: Avg 52.94%, Min 52.90%, Max 98.20%
+Network Sent Rate: Avg 0.02 MB/s, Min 0.00 MB/s, Max 7.01 MB/s | Network Received Rate: Avg 0.02 MB/s, Min 0.00 MB/s, Max 4.42 MB/s | CPU Load (1 min): Avg 9.69, Min 0.00, Max 40.60
+CPU Load (5 min): Avg 9.58, Min 0.00, Max 26.18 | CPU Load (15 min): Avg 9.25, Min 0.00, Max 21.60 | Battery: Avg 50.40%, Min 20.00%, Max 82.00%
+
+====================================================================================================
+MEMORY AND STORAGE INFORMATION
+====================================================================================================
+RAM Used: 14.16 GB | RAM Total: 15.65 GB | Disk Used: 99.75 GB
+Disk Total: 188.43 GB
+
+====================================================================================================
+NETWORK INFORMATION
+====================================================================================================
+Total Data Sent: 257.97 MB | Total Data Received: 259.37 MB | Upload Rate: 0.01 MB/s
+Download Rate: 0.00 MB/s
+
+====================================================================================================
+TOP RUNNING PROCESSES
+====================================================================================================
+PID       PROCESS                  CPU %       RAM %       RAM MB      STATUS         
+------------------------------------------------------------------------------------------
+6800      u781850.exe              308.80      0.10        14.00       running        
+0         System Idle Process      282.00      0.00        0.00        running        
+1140      pycharm64.exe            69.50       11.70       1871.90     running        
+15376     full-line-inference.exe  21.10       1.60        255.50      running        
+9784      WmiPrvSE.exe             19.70       0.20        28.00       running        
+1224      svchost.exe              14.30       0.60        89.90       running        
+2736      MemCompression           10.70       10.80       1724.80     running        
+12476     chrome.exe               8.40        3.50        566.30      running        
+4         System                   7.50        0.00        0.20        running        
+12828     python.exe               7.20        0.10        21.40       running        
+
+====================================================================================================
+RECENT SYSTEM ALERTS
+====================================================================================================
+MESSAGE                                      METRIC            VALUE       THRESHOLD   TIME                     SEVERITY    
+------------------------------------------------------------------------------------------------------------------------
+Disk usage high: 98.2 (limit 90)             disk              98.20       90.00       2026-11-27T18:26:28.52   CRITICAL    
+Memory usage high: 93.6 (limit 90)           ram               93.60       90.00       2026-11-27T18:26:28.52   WARNING     
+Memory usage high: 90.1 (limit 90)           ram               90.10       90.00       2026-11-27T18:25:28.89   WARNING     
+Memory usage high: 91.4 (limit 90)           ram               91.40       90.00       2026-11-27T18:08:38.75   WARNING     
+Memory usage high: 92.3 (limit 90)           ram               92.30       90.00       2026-11-27T17:58:38.65   WARNING     
+Memory usage high: 90.7 (limit 90)           ram               90.70       90.00       2026-11-27T17:48:38.55   WARNING     
+Memory usage high: 91.1 (limit 90)           ram               91.10       90.00       2026-11-27T17:38:38.48   WARNING     
+CPU usage high: 92.8 (limit 90)              cpu               92.80       90.00       2026-11-27T17:38:38.48   WARNING     
+Memory usage high: 90.0 (limit 90)           ram               90.00       90.00       2026-11-27T17:28:02.01   WARNING     
+CPU usage high: 92.9 (limit 90)              cpu               92.90       90.00       2026-11-27T17:21:37.05   WARNING     
+Battery low (not charging): 20 (limit 20)    battery_low       20.00       20.00       2026-11-27T17:14:48.35   WARNING     
+Memory usage high: 92.1 (limit 90)           ram               92.10       90.00       2026-11-27T17:13:53.34   WARNING     
+Memory usage high: 90.3 (limit 90)           ram               90.30       90.00       2026-11-27T17:03:51.61   WARNING     
+Memory usage high: 90.1 (limit 90)           ram               90.10       90.00       2026-11-27T16:49:25.65   WARNING     
+Memory usage high: 92.4 (limit 90)           ram               92.40       90.00       2026-11-27T16:39:25.43   WARNING     
+Memory usage high: 90.1 (limit 90)           ram               90.10       90.00       2026-11-27T16:29:24.88   WARNING     
+Memory usage high: 91.9 (limit 90)           ram               91.90       90.00       2026-11-27T16:07:19.24   WARNING     
+Memory usage high: 90.0 (limit 90)           ram               90.00       90.00       2026-11-27T15:57:19.05   WARNING     
+Memory usage high: 90.2 (limit 90)           ram               90.20       90.00       2026-11-27T15:32:38.72   WARNING     
+
+====================================================================================================
+END OF REPORT
+====================================================================================================

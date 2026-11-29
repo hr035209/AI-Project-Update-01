@@ -1,0 +1,940 @@
+
+
+
+"""DeviceSense - AI Based Device Monitoring & Report Generation.
+Upgraded single-file Streamlit UI. Uses local monitoring modules and local SQLite only.
+"""
+from pathlib import Path
+from datetime import datetime, timedelta
+from contextlib import closing
+from io import BytesIO
+import html
+import sqlite3
+import threading
+import time
+import platform
+
+import psutil
+import streamlit as st
+import pandas as pd
+import plotly.graph_objects as go
+
+try:
+    from monitor import (
+        get_system_status, get_top_processes, get_system_info,
+        get_cpu_core_analysis, get_ram_intelligence,
+        get_storage_intelligence, get_device_info,
+        get_monitoring_capabilities,
+    )
+    from database import init_db, get_all_stats, insert_stats, DB_NAME
+    from chatbot import get_bot_response
+except ImportError:
+    from .monitor import (
+        get_system_status, get_top_processes, get_system_info,
+        get_cpu_core_analysis, get_ram_intelligence,
+        get_storage_intelligence, get_device_info,
+        get_monitoring_capabilities,
+    )
+    from .database import init_db, get_all_stats, insert_stats, DB_NAME
+    from .chatbot import get_bot_response
+
+
+
+# ------------------------------- App setup -------------------------------
+st.set_page_config(
+    page_title="DeviceSense | Device Intelligence",
+    page_icon="🖥️",
+    layout="wide",
+)
+APP_NAME = "AI Based Device Monitoring & Report Generation"
+APP_SHORT_NAME = "DeviceSense"
+CPU_WARN, CPU_CRIT = 85, 95
+RAM_WARN, RAM_CRIT = 85, 95
+DISK_WARN, DISK_CRIT = 90, 97
+BATTERY_LOW = 20
+COLLECT_EVERY = 5
+KEEP_DAYS = 30
+COLORS = {
+    "cpu": "#38bdf8", "ram": "#a78bfa", "disk": "#fbbf24",
+    "good": "#34d399", "warn": "#fbbf24", "bad": "#fb7185",
+}
+RANGES = {"15 minutes": 0.25, "1 hour": 1, "6 hours": 6, "24 hours": 24, "All data": None}
+PAGES = [
+    "Dashboard", "CPU Core Analysis", "RAM Intelligence", "Storage Intelligence",
+    "Process Monitor", "Network Monitor", "Hardware Health", "Alerts", "Reports", "AI Assistant",
+]
+try:
+    _version = tuple(int(x) for x in st.__version__.split(".")[:2])
+except (AttributeError, ValueError):
+    _version = (1, 0)
+STRETCH = {"width": "stretch"} if _version >= (1, 50) else {"use_container_width": True}
+try:
+    init_db()
+except Exception as exc:
+    st.error(f"Database initialization failed: {exc}")
+
+
+# --------------------------------- CSS ---------------------------------
+st.markdown(r"""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+:root { --ds-bg:#0b1220; --ds-panel:#131f32; --ds-panel2:#17263b; --ds-border:#263b55; --ds-text:#e6edf7; --ds-muted:#91a4bd; --ds-cyan:#38bdf8; }
+html,body,[class*="css"] { font-family:Inter,sans-serif; }
+.stApp { background:radial-gradient(ellipse at top left,#12243b 0%,#0b1220 42%); color:var(--ds-text); }
+[data-testid="stSidebar"] { background:linear-gradient(180deg,#101b2c,#0d1625); border-right:1px solid #22334b; }
+[data-testid="stSidebar"] * { color:#dbe7f5; }
+[data-testid="stSidebar"] [data-testid="stRadio"] label { padding:7px 9px; border-radius:9px; }
+[data-testid="stSidebar"] [data-testid="stRadio"] label:hover { background:#1a2a40; }
+.block-container { padding-top:1.2rem; padding-bottom:2.5rem; max-width:1600px; }
+.ds-brand { display:flex; gap:12px; align-items:center; padding:8px 4px 18px; }
+.ds-logo { display:flex; align-items:center; justify-content:center; width:43px;height:43px;border-radius:13px;background:linear-gradient(135deg,#38bdf8,#2563eb);font-weight:900;color:#071321;font-size:17px; }
+.ds-brand-title { font-size:21px;font-weight:800;color:#f8fafc; }
+.ds-brand-sub { font-size:9px;letter-spacing:1.5px;color:#8da4bf;margin-top:2px; }
+.ds-header { display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:18px; }
+.ds-title { font-size:28px;font-weight:800;color:#f8fafc;line-height:1.2; }
+.ds-subtitle { color:#8fa4bf;font-size:12px;margin-top:6px; }
+.ds-chip { display:inline-block;border:1px solid #29415e;background:#12243a;border-radius:30px;padding:7px 11px;color:#8bdcff;font-size:11px;font-weight:700; }
+.metric-card { background:linear-gradient(145deg,#192a40,#121e30);border:1px solid #2a405c;border-radius:16px;padding:15px 16px;min-height:125px;box-shadow:0 8px 24px #02081725; }
+.metric-label { color:#93a8c2;font-size:11px;font-weight:700;letter-spacing:.6px;display:flex;align-items:center;gap:6px; }
+.metric-value { color:#f8fafc;font-size:28px;font-weight:800;margin-top:11px;line-height:1.15;overflow-wrap:anywhere; }
+.metric-note { color:#8095b0;font-size:11px;margin-top:7px;overflow-wrap:anywhere; }
+.ds-section { font-size:16px;font-weight:750;color:#f1f5fb;margin:5px 0; }
+.ds-section-sub { color:#879bb4;font-size:11px;margin:0 0 12px; }
+.ds-panel { background:linear-gradient(145deg,#142238,#111c2d);border:1px solid #253b56;border-radius:15px;padding:14px 15px; }
+.alert-row { display:flex;align-items:center;gap:9px;background:#17263b;border:1px solid #2a3d55;border-radius:9px;padding:8px 10px;margin:5px 0;font-size:12px;min-width:0; }
+.alert-message { flex:1;min-width:0;color:#e2eaf5;overflow-wrap:anywhere; }
+.alert-severity { font-weight:800;min-width:70px;text-align:center;font-size:10px;letter-spacing:.4px; }
+.small-muted { color:#91a4bd;font-size:11px;overflow-wrap:anywhere; }
+.status-good { color:#34d399;font-weight:700; } .status-warning { color:#fbbf24;font-weight:700; } .status-critical { color:#fb7185;font-weight:700; }
+div[data-testid="stMetric"] { background:linear-gradient(145deg,#182940,#132136);border:1px solid #263b55;border-radius:12px;padding:12px 14px; }
+div[data-testid="stDataFrame"] { border:1px solid #253b55;border-radius:11px;overflow:hidden; }
+.stButton>button,.stDownloadButton>button { border-radius:9px;font-weight:650;border:1px solid #2d4968; }
+.stButton>button[kind="primary"] { background:linear-gradient(135deg,#0ea5e9,#2563eb);border:0;color:#fff; }
+hr { border-color:#25384f; }
+[data-testid="stChatMessage"] { background:#142238;border:1px solid #263b55;border-radius:12px; }
+footer { visibility:hidden; }
+@media(max-width:900px){.ds-title{font-size:23px}.metric-value{font-size:23px}.ds-header{align-items:flex-start;flex-direction:column}.block-container{padding-left:1rem;padding-right:1rem}}
+@media(max-width:600px){.metric-card{padding:12px;min-height:108px}.metric-label{font-size:10px}.metric-value{font-size:21px}.ds-section{font-size:15px}}
+</style>
+""", unsafe_allow_html=True)
+
+
+# ------------------------------ Helpers ------------------------------
+def safe_value(value, default=0):
+    try:
+        if value is None or value == "":
+            return default
+        if isinstance(value, bool):
+            return int(value)
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def get_status_class(status):
+    s = str(status).lower()
+    if "critical" in s or "danger" in s:
+        return "status-critical"
+    if "warning" in s or "high" in s:
+        return "status-warning"
+    return "status-good"
+
+
+def show_metric_card(label, value, note="", icon=""):
+    st.markdown(
+        '<div class="metric-card">'
+        f'<div class="metric-label">{html.escape(str(icon))} {html.escape(str(label))}</div>'
+        f'<div class="metric-value">{html.escape(str(value))}</div>'
+        f'<div class="metric-note">{html.escape(str(note))}</div></div>',
+        unsafe_allow_html=True,
+    )
+
+
+def section(title, sub=""):
+    st.markdown(
+        f'<div class="ds-section">{html.escape(title)}</div>'
+        f'<div class="ds-section-sub">{html.escape(sub)}</div>',
+        unsafe_allow_html=True,
+    )
+
+
+def page_header(title, subtitle=""):
+    st.markdown(
+        '<div class="ds-header"><div>'
+        f'<div class="ds-title">{html.escape(title)}</div>'
+        f'<div class="ds-subtitle">{html.escape(subtitle)}</div></div>'
+        f'<span class="ds-chip">● Local monitoring · {datetime.now():%d %b %Y}</span></div>',
+        unsafe_allow_html=True,
+    )
+
+
+def note(text):
+    st.markdown(f'<div class="ds-panel small-muted">{html.escape(str(text))}</div>', unsafe_allow_html=True)
+
+
+def level_color(value, warn, crit):
+    return COLORS["good"] if value < warn else COLORS["warn"] if value < crit else COLORS["bad"]
+
+
+def level_text(value, warn, crit):
+    return "Normal" if value < warn else "High" if value < crit else "Critical"
+
+
+def style_fig(fig, height=300, legend=True):
+    fig.update_layout(
+        height=height, margin=dict(l=10, r=10, t=30, b=10),
+        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(color="#a9bad0", size=12), showlegend=legend,
+        legend=dict(orientation="h", y=1.12, x=0, bgcolor="rgba(0,0,0,0)"),
+        hoverlabel=dict(bgcolor="#142238"),
+    )
+    fig.update_xaxes(gridcolor="#1d2e45", zeroline=False)
+    fig.update_yaxes(gridcolor="#1d2e45", zeroline=False)
+    return fig
+
+
+def show_chart(fig, key):
+    st.plotly_chart(fig, key=key, config={"displayModeBar": False}, **STRETCH)
+
+
+def show_table(df):
+    st.dataframe(df, hide_index=True, **STRETCH)
+
+
+def gauge_figure(value, title, warn, crit):
+    fig = go.Figure(go.Indicator(
+        mode="gauge+number", value=float(value),
+        number={"suffix": "%", "font": {"size": 34, "color": "#f8fafc"}},
+        title={"text": title, "font": {"size": 13, "color": "#91a4bd"}},
+        gauge={"axis": {"range": [0, 100], "tickcolor": "#3b4f6b"},
+               "bar": {"color": level_color(value, warn, crit)},
+               "bgcolor": "#17263b", "borderwidth": 0},
+    ))
+    fig.update_layout(height=200, margin=dict(l=20, r=20, t=40, b=0), paper_bgcolor="rgba(0,0,0,0)")
+    return fig
+
+
+
+def health_score(status):
+    cpu, ram, disk = (safe_value(status.get(k)) for k in ("cpu", "ram", "disk"))
+    score = 100
+    score -= 25 if cpu >= CPU_CRIT else 10 if cpu >= CPU_WARN else 0
+    score -= 30 if ram >= RAM_CRIT else 15 if ram >= RAM_WARN else 0
+    score -= 25 if disk >= DISK_CRIT else 10 if disk >= DISK_WARN else 0
+    battery = status.get("battery")
+    if battery is not None and battery < BATTERY_LOW and not status.get("plugged"):
+        score -= 10
+    score = max(0, score)
+    label = "Good" if score >= 85 else "Moderate" if score >= 65 else "Poor" if score >= 40 else "Critical"
+    return score, label
+
+
+def alert_rows(alerts, empty="No active alerts. All monitored values are within their limits."):
+    if not alerts:
+        note(empty)
+        return
+    rows = []
+    for alert in alerts:
+        severity = "CRITICAL" if any(w in str(alert).lower() for w in ("critical", "low")) else "WARNING"
+        rows.append(
+            '<div class="alert-row">'
+            f'<span class="alert-severity {get_status_class(severity)}">{severity}</span>'
+            f'<span class="alert-message">{html.escape(str(alert))}</span></div>'
+        )
+    st.markdown("".join(rows), unsafe_allow_html=True
+    )
+
+
+def live(render, *args):
+    """Re-render this page section at the selected interval when supported by Streamlit."""
+    seconds = st.session_state.get("refresh_seconds", 3) if st.session_state.get("auto_refresh", True) else None
+    if hasattr(st, "fragment"):
+        st.fragment(run_every=seconds)(render)(*args)
+    else:
+        render(*args)
+
+
+
+# ----------------------- Local history collector -----------------------
+@st.cache_resource(show_spinner=False)
+def start_collector():
+    def worker():
+        cycles = 0
+        while True:
+            try:
+                current = get_system_status()
+                insert_stats(current["cpu"], current["ram"], current["disk"])
+                cycles += 1
+                if cycles % 500 == 1:
+                    with closing(sqlite3.connect(DB_NAME)) as con, con:
+                        con.execute("DELETE FROM system_stats WHERE timestamp < datetime('now', ?)", (f"-{KEEP_DAYS} days",))
+            except Exception:
+                pass
+            time.sleep(COLLECT_EVERY)
+    th = threading.Thread(target=worker, name="devicesense-collector", daemon=True)
+    th.start()
+    return th
+
+
+@st.cache_data(ttl=4, show_spinner=False)
+def load_history(hours=None):
+    df = get_all_stats()
+    if df is None or df.empty:
+        return pd.DataFrame(columns=["cpu", "ram", "disk", "time"])
+    df = df.copy()
+    stamps = pd.to_datetime(df["timestamp"], utc=True, errors="coerce")
+    local_tz = datetime.now().astimezone().tzinfo
+    df["time"] = stamps.dt.tz_convert(local_tz).dt.tz_localize(None)
+    df = df.dropna(subset=["time"])
+    if hours:
+        df = df[df["time"] >= datetime.now() - timedelta(hours=hours)]
+    return df.reset_index(drop=True)
+
+
+def compact(df, max_points=300):
+    if len(df) <= max_points:
+        return df
+    step = -(-len(df) // max_points)
+    grp = df.groupby(df.index // step)
+    out = grp[["cpu", "ram", "disk"]].mean()
+    out["time"] = grp["time"].last()
+    return out.reset_index(drop=True)
+
+
+def trend_chart(df, key, height=320):
+    if df.empty:
+        note("Collecting data... the chart appears after readings have been saved.")
+        return
+    df = compact(df)
+    fig = go.Figure()
+    for col, name in (("cpu", "CPU"), ("ram", "RAM"), ("disk", "Disk")):
+        fig.add_trace(go.Scatter(x=df["time"], y=df[col], name=name, mode="lines", line=dict(width=2, color=COLORS[col])))
+    fig.update_yaxes(range=[0, 100], ticksuffix="%")
+    show_chart(style_fig(fig, height), key)
+
+
+def find_episodes(df, col, warn, crit, label):
+    if df.empty:
+        return []
+    flag = df[col] >= warn
+    group_id = (flag != flag.shift(fill_value=False)).cumsum()
+    events = []
+    for _, chunk in df[flag].groupby(group_id[flag]):
+        peak = float(chunk[col].max())
+        events.append({
+            "Start": chunk["time"].iloc[0],
+            "Duration": chunk["time"].iloc[-1] - chunk["time"].iloc[0],
+            "Level": "CRITICAL" if peak >= crit else "WARNING",
+            "Metric": label, "Peak": f"{peak:.1f}%", "Limit": f">= {warn}%",
+        })
+    return events
+
+
+# ------------------------------- Dashboard -------------------------------
+def render_dashboard(hours):
+    status, info = get_system_status(), get_system_info()
+    score, health = health_score(status)
+    cpu, ram, disk = status["cpu"], status["ram"], status["disk"]
+    columns = st.columns(5)
+    with columns[0]:
+        show_metric_card("CPU USAGE", f"{cpu:.1f}%", f"{level_text(cpu, CPU_WARN, CPU_CRIT)} workload", "⚡")
+    with columns[1]:
+        show_metric_card("RAM USAGE", f"{ram:.1f}%", f"{info['ram_used']:.1f} of {info['ram_total']:.1f} GB in use", "🧠")
+    with columns[2]:
+        show_metric_card("SYSTEM DRIVE", f"{disk:.1f}%", f"{info['disk_used']:.0f} of {info['disk_total']:.0f} GB used", "💽")
+    with columns[3]:
+        if status.get("battery") is None:
+            show_metric_card("BATTERY", "N/A", "No battery detected", "🔋")
+        else:
+            show_metric_card("BATTERY", f"{status['battery']:.0f}%", "Charging" if status.get("plugged") else "On battery", "🔋")
+    with columns[4]:
+        show_metric_card("HEALTH SCORE", f"{score}/100", f"Condition: {health}", "🛡️")
+    st.write("")
+    section("Performance trend", "CPU, RAM and system-drive usage from locally saved readings")
+    trend_chart(load_history(hours), "dashboard_trend")
+    section("Live gauges", "Current value against warning limits")
+    g1, g2, g3 = st.columns(3)
+    with g1:
+        show_chart(gauge_figure(cpu, "CPU", CPU_WARN, CPU_CRIT), "dashboard_cpu_gauge")
+    with g2:
+        show_chart(gauge_figure(ram, "RAM", RAM_WARN, RAM_CRIT), "dashboard_ram_gauge")
+    with g3:
+        show_chart(gauge_figure(disk, "System Drive", DISK_WARN, DISK_CRIT), "dashboard_disk_gauge")
+    left, right = st.columns([1.4, 1])
+    with left:
+        section("Busiest programs", "Top 5 by CPU usage right now")
+        procs = get_top_processes()[:5]
+        if procs:
+            show_table(pd.DataFrame([{"Program": p["name"], "PID": p["pid"], "CPU %": p["cpu_percent"], "RAM %": p["ram_percent"]} for p in procs]))
+        else:
+            note("No process information is available.")
+    with right:
+        section("Active alerts", "Current values over warning limits")
+        alert_rows(status.get("alerts", []))
+
+
+def page_dashboard():
+    page_header("Dashboard", "Live overview of this local device")
+    choice = st.radio("Trend range", list(RANGES), index=1, horizontal=True, key="dashboard_range")
+    live(render_dashboard, RANGES[choice])
+
+
+# ---------------------------- CPU Analysis ----------------------------
+def render_cpu():
+    data = get_cpu_core_analysis()
+    columns = st.columns(4)
+    with columns[0]:
+        show_metric_card("PHYSICAL CORES", data["physical_cores"], "Physical CPU cores", "🧩")
+    with columns[1]:
+        show_metric_card("LOGICAL CORES", data["logical_cores"], "Hardware threads", "🧵")
+    with columns[2]:
+        show_metric_card("AVERAGE USAGE", f"{data['average_usage']:.1f}%", f"Lowest core: {data['lowest_usage']:.1f}%", "📊")
+    with columns[3]:
+        show_metric_card("BUSIEST CORE", data["busiest_core"], f"Highest usage: {data['highest_usage']:.1f}%", "🔥")
+    st.write("")
+    section("Usage of every core", "Normal, high (75%+) or critical (90%+)")
+    cores = data.get("cores", [])
+    if cores:
+        bar_colors = [COLORS["bad"] if c["status"] == "Critical" else COLORS["warn"] if c["status"] == "High" else COLORS["cpu"] for c in cores]
+        fig = go.Figure(go.Bar(x=[c["core"] for c in cores], y=[c["usage"] for c in cores], marker_color=bar_colors,
+                               text=[f"{c['usage']:.0f}%" for c in cores], textposition="outside"))
+        fig.update_yaxes(range=[0, 110], ticksuffix="%")
+        show_chart(style_fig(fig, 320, legend=False), "cpu_cores")
+        show_table(pd.DataFrame([{"Core": c["core"], "Usage %": c["usage"], "Status": c["status"]} for c in cores]))
+    else:
+        note("Per-core information is not available on this device.")
+    section("CPU history", "Last hour")
+    df = load_history(1)
+    if df.empty:
+        note("Collecting data...")
+    else:
+        df = compact(df)
+        fig = go.Figure(go.Scatter(x=df["time"], y=df["cpu"], mode="lines", name="CPU", line=dict(width=2, color=COLORS["cpu"]), fill="tozeroy", fillcolor="rgba(56,189,248,.10)"))
+        fig.update_yaxes(range=[0, 100], ticksuffix="%")
+        show_chart(style_fig(fig, 260, False), "cpu_history")
+
+
+def page_cpu():
+    page_header("CPU Core Analysis", "Workload of every processor core")
+    live(render_cpu)
+
+
+# ---------------------------- RAM Analysis ----------------------------
+def render_ram():
+    data = get_ram_intelligence()
+    columns = st.columns(4)
+    with columns[0]:
+        show_metric_card("TOTAL RAM", f"{data['total_gb']:.1f} GB", "Installed physical memory", "🧠")
+    with columns[1]:
+        show_metric_card("USED", f"{data['used_gb']:.1f} GB", f"{data['usage_percent']:.1f}% of memory", "📈")
+    with columns[2]:
+        show_metric_card("AVAILABLE", f"{data['available_gb']:.1f} GB", f"{data['available_percent']:.1f}% available", "🟢")
+    with columns[3]:
+        show_metric_card("MEMORY PRESSURE", data["memory_pressure"], data["pressure_message"], "🌡️")
+    st.write("")
+    left, right = st.columns([1, 1.3])
+    with left:
+        section("Memory split", "Used vs available physical RAM")
+        fig = go.Figure(go.Pie(labels=["Used", "Available"], values=[data["used_gb"], max(data["available_gb"], 0.01)], hole=0.66,
+                               marker=dict(colors=[level_color(data["usage_percent"], RAM_WARN, RAM_CRIT), "#2b405c"]), textinfo="label+percent"))
+        show_chart(style_fig(fig, 300, False), "ram_pie")
+    with right:
+        section("Memory health", "Overall condition and swap usage")
+        st.markdown(f'<div class="ds-panel"><div class="{get_status_class(data["health_status"])}">{html.escape(data["health_status"])}</div><div class="small-muted" style="margin-top:6px">{html.escape(data["health_message"])}</div></div>', unsafe_allow_html=True)
+        st.write("")
+        st.markdown(f'<div class="ds-panel"><div class="metric-label">VIRTUAL MEMORY (SWAP)</div><div class="metric-value" style="font-size:24px">{data["swap_percent"]:.1f}%</div><div class="metric-note">{data["swap_used_gb"]:.1f} of {data["swap_total_gb"]:.1f} GB used · Status: <span class="{get_status_class(data["swap_status"])}">{html.escape(data["swap_status"])}</span></div></div>', unsafe_allow_html=True)
+    section("RAM history", "Last hour")
+    df = load_history(1)
+    if df.empty:
+        note("Collecting data...")
+    else:
+        df = compact(df)
+        fig = go.Figure(go.Scatter(x=df["time"], y=df["ram"], mode="lines", name="RAM", line=dict(width=2, color=COLORS["ram"]), fill="tozeroy", fillcolor="rgba(167,139,250,.10)"))
+        fig.update_yaxes(range=[0, 100], ticksuffix="%")
+        show_chart(style_fig(fig, 260, False), "ram_history")
+
+
+def page_ram():
+    page_header("RAM Intelligence", "Physical memory pressure and virtual memory")
+    live(render_ram)
+
+
+# --------------------------- Storage Analysis ---------------------------
+def render_storage():
+    data = get_storage_intelligence()
+    columns = st.columns(4)
+    with columns[0]:
+        show_metric_card("DRIVES", data["drive_count"], "Accessible drives", "💽")
+    with columns[1]:
+        show_metric_card("TOTAL CAPACITY", f"{data['total_capacity_gb']:.0f} GB", "All drives combined", "🗄️")
+    with columns[2]:
+        show_metric_card("USED", f"{data['total_used_gb']:.0f} GB", f"{data['overall_usage_percent']:.1f}% of total", "📦")
+    with columns[3]:
+        show_metric_card("FREE", f"{data['total_free_gb']:.0f} GB", f"Overall: {data['overall_status']}", "🆓")
+    st.write("")
+    note(data["overall_message"])
+    section("Drive by drive", "Capacity, free space and status for each drive")
+    health_colors = {"Critical": COLORS["bad"], "High": COLORS["warn"], "Warning": COLORS["warn"], "Healthy": COLORS["good"]}
+    for drive in data.get("drives", []):
+        tag = " · SYSTEM DRIVE" if drive["is_system_drive"] else ""
+        percent = max(0, min(100, safe_value(drive["usage_percent"])))
+        st.markdown(
+            '<div class="ds-panel" style="margin-bottom:10px">'
+            f'<div style="display:flex;justify-content:space-between;gap:10px"><b>{html.escape(str(drive["drive"]))}</b><span class="{get_status_class(drive["health_status"])}">{html.escape(drive["health_status"])}</span></div>'
+            f'<div class="small-muted">{html.escape(str(drive["file_system"]))}{tag}</div>'
+            f'<div style="background:#1b2c44;border-radius:99px;height:9px;margin:10px 0 8px"><div style="width:{percent}%;height:9px;border-radius:99px;background:{health_colors.get(drive["health_status"], COLORS["good"])}"></div></div>'
+            f'<div class="small-muted">{drive["used_gb"]:.1f} GB used · {drive["free_gb"]:.1f} GB free of {drive["total_gb"]:.1f} GB ({percent:.1f}%) — {html.escape(drive["health_message"])}</div></div>',
+            unsafe_allow_html=True,
+        )
+    drives = data.get("drives", [])
+    if drives:
+        section("Used and free space", "Gigabytes by drive")
+        names = [str(d["drive"]) for d in drives]
+        fig = go.Figure()
+        fig.add_trace(go.Bar(name="Used", x=names, y=[d["used_gb"] for d in drives], marker_color=COLORS["disk"]))
+        fig.add_trace(go.Bar(name="Free", x=names, y=[d["free_gb"] for d in drives], marker_color="#2b405c"))
+        fig.update_layout(barmode="stack")
+        show_chart(style_fig(fig, 280), "storage_bars")
+        show_table(pd.DataFrame([{"Drive": d["drive"], "File system": d["file_system"], "Total GB": d["total_gb"], "Used GB": d["used_gb"], "Free GB": d["free_gb"], "Used %": d["usage_percent"], "Health": d["health_status"]} for d in drives]))
+
+
+def page_storage():
+    page_header("Storage Intelligence", "Capacity and health for mounted drives")
+    live(render_storage)
+
+
+# ----------------------------- Processes -----------------------------
+def render_processes():
+    processes = get_top_processes()
+    if not processes:
+        note("No process information is available.")
+        return
+    frame = pd.DataFrame(processes)
+    cpu_heavy = frame.loc[frame["cpu_percent"].idxmax()]
+    ram_heavy = frame.loc[frame["ram_percent"].idxmax()]
+    columns = st.columns(3)
+    with columns[0]:
+        show_metric_card("PROGRAMS SHOWN", len(frame), "Top programs by CPU", "📋")
+    with columns[1]:
+        show_metric_card("HEAVIEST ON CPU", str(cpu_heavy["name"]), f"{cpu_heavy['cpu_percent']:.1f}% CPU", "⚡")
+    with columns[2]:
+        show_metric_card("HEAVIEST ON RAM", str(ram_heavy["name"]), f"{ram_heavy['ram_percent']:.1f}% memory", "🧠")
+    st.write("")
+    left, right = st.columns(2)
+    for col, field, title, color, chart_key in ((left, "cpu_percent", "CPU usage (%)", COLORS["cpu"], "proc_cpu"), (right, "ram_percent", "Memory usage (%)", COLORS["ram"], "proc_ram")):
+        with col:
+            section(title, "Top running programs")
+            top = frame.sort_values(field).tail(10)
+            fig = go.Figure(go.Bar(x=top[field], y=top["name"], orientation="h", marker_color=color))
+            show_chart(style_fig(fig, 320, False), chart_key)
+    section("Running programs", "Read-only process information; DeviceSense does not stop or modify processes")
+    show_table(frame.rename(columns={"name": "Program", "pid": "PID", "cpu_percent": "CPU %", "ram_percent": "RAM %"})[["Program", "PID", "CPU %", "RAM %"]])
+
+
+def page_processes():
+    page_header("Process Monitor", "Programs consuming device resources")
+    live(render_processes)
+
+
+# ------------------------------ Network ------------------------------
+def render_network():
+    counters = psutil.net_io_counters()
+    now = time.time()
+    previous = st.session_state.get("net_previous")
+    upload = download = 0.0
+    if previous and now > previous[0]:
+        interval = now - previous[0]
+        upload = max(0.0, (counters.bytes_sent - previous[1]) / interval)
+        download = max(0.0, (counters.bytes_recv - previous[2]) / interval)
+    st.session_state["net_previous"] = (now, counters.bytes_sent, counters.bytes_recv)
+    history = st.session_state.setdefault("net_history", [])
+    if previous:
+        history.append({"time": datetime.now(), "Upload": upload / 1024, "Download": download / 1024})
+        del history[:-120]
+    def speed(value):
+        return f"{value / 1024:.1f} KB/s" if value < 1024**2 else f"{value / 1024**2:.2f} MB/s"
+    columns = st.columns(4)
+    with columns[0]:
+        show_metric_card("DOWNLOAD SPEED", speed(download), "Calculated between page refreshes", "⬇️")
+    with columns[1]:
+        show_metric_card("UPLOAD SPEED", speed(upload), "Calculated between page refreshes", "⬆️")
+    with columns[2]:
+        show_metric_card("TOTAL RECEIVED", f"{counters.bytes_recv / 1024**2:,.0f} MB", "Since boot", "📥")
+    with columns[3]:
+        show_metric_card("TOTAL SENT", f"{counters.bytes_sent / 1024**2:,.0f} MB", "Since boot", "📤")
+    st.write("")
+    section("Network speed", "Upload/download KB/s while this page is active")
+    if len(history) < 2:
+        note("Collecting network samples. Keep Auto refresh enabled to populate the chart.")
+    else:
+        frame = pd.DataFrame(history)
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(x=frame["time"], y=frame["Download"], name="Download", mode="lines", line=dict(width=2, color=COLORS["cpu"])))
+        fig.add_trace(go.Scatter(x=frame["time"], y=frame["Upload"], name="Upload", mode="lines", line=dict(width=2, color=COLORS["ram"])))
+        fig.update_yaxes(ticksuffix=" KB/s")
+        show_chart(style_fig(fig, 300), "network_speed")
+
+
+def page_network():
+    page_header("Network Monitor", "Live network transfer activity for this device")
+    live(render_network)
+
+
+# --------------------------- Hardware Health ---------------------------
+def render_hardware():
+    status, info = get_system_status(), get_system_info()
+    ram_info, storage_info = get_ram_intelligence(), get_storage_intelligence()
+    score, condition = health_score(status)
+    temp = info.get("cpu_temp")
+    uptime = timedelta(seconds=int(time.time() - psutil.boot_time()))
+    columns = st.columns(4)
+    with columns[0]:
+        show_metric_card("TEMPERATURE", "Unavailable" if temp is None else f"{temp:.0f}°C", "No temperature sensor value reported" if temp is None else "Reported sensor", "🌡️")
+    with columns[1]:
+        if status.get("battery") is None:
+            show_metric_card("BATTERY", "N/A", "No battery detected", "🔋")
+        else:
+            show_metric_card("BATTERY", f"{status['battery']:.0f}%", "Charging" if status.get("plugged") else "On battery", "🔋")
+    with columns[2]:
+        show_metric_card("MEMORY HEALTH", ram_info["health_status"], ram_info["health_message"], "🧠")
+    with columns[3]:
+        show_metric_card("STORAGE HEALTH", storage_info["overall_status"], storage_info["overall_message"], "💽")
+    st.write("")
+    left, right = st.columns(2)
+    with left:
+        section("Overall device condition", "Score derived from CPU, RAM, storage and battery")
+        gauge = gauge_figure(score, f"Health score · {condition}", 101, 101)
+        gauge.update_traces(number={"suffix": "/100"}, gauge={"axis": {"range": [0, 100]}, "bar": {"color": COLORS["good"] if score >= 85 else COLORS["warn"] if score >= 65 else COLORS["bad"]}})
+        show_chart(gauge, "hardware_health_gauge")
+    with right:
+        section("More details", "OS-reported information")
+        detail_rows = [
+            ("Uptime", str(uptime)),
+            ("Load average (1m / 5m)", f"{info.get('load_1m', 'N/A')} / {info.get('load_5m', 'N/A')}"),
+            ("CPU workload", level_text(status["cpu"], CPU_WARN, CPU_CRIT)),
+            ("Active alerts", str(len(status.get("alerts", [])))),
+        ]
+        st.markdown('<div class="ds-panel">' + "".join(f'<div style="display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid #25384f"><span class="small-muted">{html.escape(k)}</span><span>{html.escape(v)}</span></div>' for k, v in detail_rows) + '</div>', unsafe_allow_html=True)
+    st.write("")
+    note("Hardware temperature may be unavailable on Windows if the system does not expose a sensor to Python. Unavailable readings are not estimated.")
+
+
+def page_hardware():
+    page_header("Hardware Health", "Temperature, battery and overall condition")
+    live(render_hardware)
+
+
+# ------------------------------- Alerts -------------------------------
+def page_alerts():
+    page_header("Alerts", "Current warnings and historical threshold events")
+    current = get_system_status()
+    section("Active now", "Metrics currently above configured thresholds")
+    alert_rows(current.get("alerts", []))
+    st.write("")
+    range_label = st.radio("History range", list(RANGES), index=3, horizontal=True, key="alerts_range")
+    data = load_history(RANGES[range_label])
+    events = (find_episodes(data, "cpu", CPU_WARN, CPU_CRIT, "CPU") + find_episodes(data, "ram", RAM_WARN, RAM_CRIT, "RAM") + find_episodes(data, "disk", DISK_WARN, DISK_CRIT, "System drive"))
+    events.sort(key=lambda e: e["Start"], reverse=True)
+    columns = st.columns(3)
+    for col, metric, icon in zip(columns, ("CPU", "RAM", "System drive"), ("⚡", "🧠", "💽")):
+        with col:
+            count = sum(1 for event in events if event["Metric"] == metric)
+            show_metric_card(f"{metric.upper()} ALERTS", count, "Events in selected period", icon)
+    st.write("")
+    section("Alert history", "One table row per sustained event (not one row per sample)")
+    if not events:
+        note("No alert episodes found in this range." if not data.empty else "Collecting data...")
+        return
+    table = pd.DataFrame(events[:100])
+    table["Start"] = table["Start"].dt.strftime("%d %b %Y %H:%M:%S")
+    table["Duration"] = table["Duration"].apply(lambda value: str(value).split(".")[0].replace("0 days ", ""))
+    show_table(table[["Start", "Metric", "Level", "Peak", "Limit", "Duration"]])
+
+
+# ------------------------------- Reports -------------------------------
+def build_summary(frame, period_label):
+    current, info = get_system_status(), get_system_info()
+    storage, processes = get_storage_intelligence(), get_top_processes()
+    score, condition = health_score(current)
+    lines = [
+        APP_NAME, f"Report generated: {datetime.now():%d %b %Y, %H:%M:%S}", f"Period: {period_label}", "",
+        f"Health score: {score}/100 ({condition})", "", "CURRENT VALUES",
+        f"CPU: {current['cpu']:.1f}%", f"RAM: {current['ram']:.1f}% ({info['ram_used']:.1f}/{info['ram_total']:.1f} GB)",
+        f"System drive: {current['disk']:.1f}% ({info['disk_used']:.1f}/{info['disk_total']:.1f} GB)",
+        "", "HISTORY SUMMARY",
+    ]
+    if frame.empty:
+        lines.append("No saved readings available in this period.")
+    else:
+        lines.append(f"Saved samples: {len(frame):,}")
+        for col, label in (("cpu", "CPU"), ("ram", "RAM"), ("disk", "System Drive")):
+            lines.append(f"{label}: avg {frame[col].mean():.1f}%, min {frame[col].min():.1f}%, max {frame[col].max():.1f}%")
+    lines += ["", "STORAGE DETAILS"]
+    lines += [f"{d['drive']}: {d['usage_percent']:.1f}% used, {d['free_gb']:.1f} GB free ({d['health_status']})" for d in storage.get("drives", [])]
+    lines += ["", "TOP PROCESSES"]
+    lines += [f"{p['name']}: CPU {p['cpu_percent']:.1f}%, RAM {p['ram_percent']:.1f}%" for p in processes[:5]]
+    lines += ["", "ACTIVE ALERTS"] + ([str(a) for a in current.get("alerts", [])] or ["None"])
+    return "\n".join(lines)
+
+
+def report_dataframe(frame):
+    if frame.empty:
+        return pd.DataFrame(columns=["Timestamp", "CPU Usage (%)", "RAM Usage (%)", "Disk Usage (%)"])
+    result = frame.copy()
+    result["Timestamp"] = result["time"].dt.strftime("%Y-%m-%d %H:%M:%S")
+    return result[["Timestamp", "cpu", "ram", "disk"]].rename(columns={"cpu": "CPU Usage (%)", "ram": "RAM Usage (%)", "disk": "Disk Usage (%)"})
+
+
+def create_excel_report(frame, summary_text):
+    buffer = BytesIO()
+    with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+        report_dataframe(frame).to_excel(writer, index=False, sheet_name="Readings")
+        pd.DataFrame({"DeviceSense Report": summary_text.splitlines()}).to_excel(writer, index=False, sheet_name="Summary")
+        if not frame.empty:
+            stats = pd.DataFrame({
+                "Metric": ["CPU", "RAM", "System Drive"],
+                "Average (%)": [frame[c].mean() for c in ("cpu", "ram", "disk")],
+                "Minimum (%)": [frame[c].min() for c in ("cpu", "ram", "disk")],
+                "Maximum (%)": [frame[c].max() for c in ("cpu", "ram", "disk")],
+            }).round(2)
+            stats.to_excel(writer, index=False, sheet_name="Statistics")
+    buffer.seek(0)
+    return buffer.getvalue()
+
+
+def create_pdf_report(summary_text, frame, period_label):
+    try:
+        from reportlab.lib.pagesizes import letter
+        from reportlab.lib import colors
+        from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+        from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+    except ImportError as exc:
+        raise RuntimeError("PDF export needs ReportLab installed (pip install reportlab).") from exc
+    buffer = BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=letter, rightMargin=40, leftMargin=40, topMargin=42, bottomMargin=42)
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle("DS_Title", parent=styles["Title"], textColor=colors.HexColor("#1565a8"), spaceAfter=12)
+    body_style = styles["BodyText"]
+    story = [Paragraph("DeviceSense System Report", title_style), Paragraph(f"Report period: {html.escape(period_label)}", body_style), Spacer(1, 12)]
+    if not frame.empty:
+        stats = [["Metric", "Average", "Minimum", "Maximum"]]
+        for col, name in (("cpu", "CPU"), ("ram", "RAM"), ("disk", "System Drive")):
+            stats.append([name, f"{frame[col].mean():.1f}%", f"{frame[col].min():.1f}%", f"{frame[col].max():.1f}%"])
+        table = Table(stats, repeatRows=1)
+        table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#174c78")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#b6c7d6")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#edf4f9")]),
+            ("PADDING", (0, 0), (-1, -1), 7),
+        ]))
+        story.extend([Paragraph("History Statistics", styles["Heading2"]), table, Spacer(1, 12)])
+    story.append(Paragraph("Report Details", styles["Heading2"]))
+    for line in summary_text.splitlines():
+        safe_line = html.escape(line) if line.strip() else "&nbsp;"
+        story.append(Paragraph(safe_line, body_style))
+    doc.build(story)
+    buffer.seek(0)
+    return buffer.getvalue()
+
+
+def page_reports():
+    page_header("Reports", "Review history and export PDF or Excel reports")
+    period = st.radio("Report period", list(RANGES), index=3, horizontal=True, key="reports_range")
+    frame = load_history(RANGES[period])
+    section("Saved-reading statistics", period)
+    if frame.empty:
+        note("No saved readings available in this selected period yet.")
+    else:
+        stats = pd.DataFrame({
+            "Metric": ["CPU %", "RAM %", "System drive %"],
+            "Average": [frame[c].mean() for c in ("cpu", "ram", "disk")],
+            "Lowest": [frame[c].min() for c in ("cpu", "ram", "disk")],
+            "Highest": [frame[c].max() for c in ("cpu", "ram", "disk")],
+        }).round(1)
+        show_table(stats)
+        st.caption(f"{len(frame):,} readings: {frame['time'].min():%d %b %Y %H:%M} → {frame['time'].max():%d %b %Y %H:%M}")
+    summary = build_summary(frame, period)
+    st.write("")
+    st.markdown("#### Generate exports")
+    col1, col2 = st.columns(2)
+    now_stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    with col1:
+        try:
+            pdf_bytes = create_pdf_report(summary, frame, period)
+            st.download_button("Download PDF report", pdf_bytes, file_name=f"DeviceSense_Report_{now_stamp}.pdf", mime="application/pdf", type="primary", **STRETCH)
+        except Exception as err:
+            st.error(f"PDF generation unavailable: {err}")
+    with col2:
+        try:
+            excel_bytes = create_excel_report(frame, summary)
+            st.download_button("Download Excel report", excel_bytes, file_name=f"DeviceSense_Report_{now_stamp}.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", type="primary", **STRETCH)
+        except Exception as err:
+            st.error(f"Excel generation unavailable: {err}")
+    with st.expander("Preview report summary"):
+        st.text(summary)
+
+
+
+# ------------------------------ Device Profile ------------------------------
+def page_device_profile():
+    page_header(
+        "Device Profile",
+        "Local system identity and monitoring capability overview"
+    )
+
+    # Device information
+    try:
+        device = get_device_info()
+    except Exception as exc:
+        device = {"Detection": f"Unable to identify device: {exc}"}
+
+    st.markdown("#### Device details")
+
+    if isinstance(device, dict):
+        detail_rows = [
+            {
+                "Property": str(key).replace("_", " ").title(),
+                "Value": str(value)
+            }
+            for key, value in device.items()
+        ]
+        show_table(pd.DataFrame(detail_rows))
+    else:
+        st.write(device)
+
+    # Monitoring capabilities
+    st.markdown("#### Monitoring availability")
+
+    try:
+        result = get_monitoring_capabilities()
+    except Exception as exc:
+        result = {
+            "platform": platform.system(),
+            "capabilities": {},
+            "note": f"Capability detection failed: {exc}"
+        }
+
+    if isinstance(result, dict):
+        platform_name = result.get("platform", platform.system())
+        capability_data = result.get("capabilities", {})
+        capability_note = result.get("note", "")
+
+        st.caption(f"Detected platform: {platform_name}")
+
+        if isinstance(capability_data, dict) and capability_data:
+            cap_rows = []
+
+            for key, value in capability_data.items():
+                status = str(value).strip()
+
+                if status not in (
+                    "Available",
+                    "Limited",
+                    "Unavailable"
+                ):
+                    status = "Unknown"
+
+                cap_rows.append({
+                    "Capability": key.replace("_", " ").title(),
+                    "Status": status
+                })
+
+            cap_df = pd.DataFrame(cap_rows)
+            show_table(cap_df)
+
+            available_count = sum(
+                row["Status"] == "Available" for row in cap_rows
+            )
+            limited_count = sum(
+                row["Status"] == "Limited" for row in cap_rows
+            )
+            unavailable_count = sum(
+                row["Status"] == "Unavailable" for row in cap_rows
+            )
+
+            col1, col2, col3 = st.columns(3)
+
+            col1.metric("Available", available_count)
+            col2.metric("Limited", limited_count)
+            col3.metric("Unavailable", unavailable_count)
+
+        else:
+            st.warning("Monitoring capability information is unavailable.")
+
+        if capability_note:
+            note(capability_note)
+
+    else:
+        st.warning("Unable to read monitoring capability information.")
+
+    note(
+        "DeviceSense runs locally and only reports information exposed "
+        "by the operating system and installed monitoring libraries. "
+        "Mobile/tablet sensor access depends on a supported local runtime "
+        "and permissions."
+    )
+
+
+# ------------------------------ Assistant ------------------------------
+def page_assistant():
+    page_header("AI Assistant", "Offline device diagnostic assistant")
+    chat = st.session_state.setdefault("chat", [{"role": "assistant", "content": "Hello! Ask me about CPU, RAM, storage, alerts, or device performance. I use the current local system status and do not require an online API."}])
+    suggestions = ["Analyze my system", "Why is my computer slow?", "Explain RAM", "What about alerts?"]
+    buttons = st.columns(len(suggestions))
+    selected_prompt = None
+    for column, prompt_text in zip(buttons, suggestions):
+        if column.button(prompt_text, key=f"assistant_suggestion_{prompt_text}"):
+            selected_prompt = prompt_text
+    for message in chat:
+        with st.chat_message(message["role"]):
+            st.markdown(message["content"])
+    prompt = st.chat_input("Ask about CPU, RAM, disk, alerts or performance...") or selected_prompt
+    if prompt:
+        chat.append({"role": "user", "content": prompt})
+        with st.chat_message("user"):
+            st.markdown(prompt)
+        try:
+            reply = get_bot_response(prompt, get_system_status())
+        except Exception as exc:
+            reply = f"The assistant could not analyze this question: {exc}"
+        chat.append({"role": "assistant", "content": reply})
+        with st.chat_message("assistant"):
+            st.markdown(reply)
+    if len(chat) > 1 and st.button("Clear conversation", key="clear_assistant_chat"):
+        st.session_state["chat"] = chat[:1]
+        st.rerun()
+
+
+# ------------------------- Sidebar and routing -------------------------
+start_collector()
+st.sidebar.markdown(
+    '<div class="ds-brand"><div class="ds-logo">DS</div><div>'
+    f'<div class="ds-brand-title">{APP_SHORT_NAME}</div><div class="ds-brand-sub">DEVICE INTELLIGENCE</div></div></div>',
+    unsafe_allow_html=True,
+)
+# Add Device Profile without removing the existing ten navigation pages.
+NAV_PAGES = PAGES + ["Device Profile"]
+selected_page = st.sidebar.radio("Navigation", NAV_PAGES, label_visibility="collapsed")
+st.sidebar.divider()
+st.sidebar.toggle("Auto refresh", value=True, key="auto_refresh")
+st.sidebar.select_slider("Refresh every (seconds)", options=[2, 3, 5, 10, 30], value=3, key="refresh_seconds")
+st.sidebar.markdown(
+    f'<div class="small-muted">Local samples every {COLLECT_EVERY} seconds · Retention {KEEP_DAYS} days<br>{APP_NAME}</div>',
+    unsafe_allow_html=True,
+)
+
+page_functions = {
+    "Dashboard": page_dashboard,
+    "CPU Core Analysis": page_cpu,
+    "RAM Intelligence": page_ram,
+    "Storage Intelligence": page_storage,
+    "Process Monitor": page_processes,
+    "Network Monitor": page_network,
+    "Hardware Health": page_hardware,
+    "Alerts": page_alerts,
+    "Reports": page_reports,
+    "AI Assistant": page_assistant,
+    "Device Profile": page_device_profile,
+}
+page_functions[selected_page]()
